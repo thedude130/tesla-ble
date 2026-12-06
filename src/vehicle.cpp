@@ -2288,7 +2288,7 @@ void TeslaBLE::Vehicle::regenerate_key(const Command::OperationResultCallback &o
 }
 
 std::string TeslaBLE::Vehicle::vehicle_label_() const {
-  const std::string vin = client_ ? client_->vin() : std::string{};
+  std::string vin = client_ ? client_->vin() : std::string{};
   if (vin.size() >= 6) {
     return vin.substr(vin.size() - 6);
   }
