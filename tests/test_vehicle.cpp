@@ -3433,7 +3433,66 @@ TEST_F(VehicleTest, ResponseTooLargeFaultEchoingRequestUuidFailsWithMtuError) {
   EXPECT_NE(error->message().find("MTU"), std::string::npos) << error->message();
 }
 
-TEST_F(VehicleTest, StaleMtuFaultAndUnattributedNonMtuFaultLeaveInFlightCommandAlone) {
+std::vector<uint8_t> make_mtu_fault(const std::array<pb_byte_t, 16> &uuid, bool wrong_route) {
+  UniversalMessage_RoutableMessage message = UniversalMessage_RoutableMessage_init_default;
+  message.has_from_destination = true;
+  message.from_destination.which_sub_destination = UniversalMessage_Destination_domain_tag;
+  message.from_destination.sub_destination.domain = UniversalMessage_Domain_DOMAIN_INFOTAINMENT;
+  message.has_signedMessageStatus = true;
+  message.signedMessageStatus.operation_status = UniversalMessage_OperationStatus_E_OPERATIONSTATUS_ERROR;
+  message.signedMessageStatus.signed_message_fault =
+      UniversalMessage_MessageFault_E_MESSAGEFAULT_ERROR_RESPONSE_MTU_EXCEEDED;
+  message.request_uuid.size = uuid.size();
+  std::copy(uuid.begin(), uuid.end(), message.request_uuid.bytes);
+  if (wrong_route) {
+    message.has_to_destination = true;
+    message.to_destination.which_sub_destination = UniversalMessage_Destination_routing_address_tag;
+    auto &address = message.to_destination.sub_destination.routing_address;
+    address.size = 16;
+    std::fill_n(address.bytes, address.size, static_cast<pb_byte_t>(0xA5));
+  }
+  return frame_universal_message(message);
+}
+
+// Closures State on current cars names a UUID and routing address that are not
+// this request's. That used to be dropped, then resent for ~16s. Every
+// GetVehicleData group has to stop at the fault.
+TEST_F(VehicleTest, MismatchedMtuFaultFailsClosuresPollWithoutResend) {
+  vehicle_->set_connected(true);
+  vehicle_->set_sleep_state(TeslaBLE::SleepState::AWAKE);
+  std::unique_ptr<CommandError> error;
+  int completions = 0;
+  vehicle_->send_command_result(
+      UniversalMessage_Domain_DOMAIN_INFOTAINMENT, "Closures State Poll",
+      [](Client *client, uint8_t *buff, size_t *len) {
+        return client->build_car_server_get_vehicle_data_message(buff, len,
+                                                                 CarServer_GetVehicleData_getClosuresState_tag);
+      },
+      [&](TeslaBLE::OperationResult result) {
+        ++completions;
+        error = result.release_error();
+      });
+  vehicle_->loop();
+  complete_infotainment_handshake(*vehicle_, *mock_ble_);
+
+  const size_t writes_before_fault = mock_ble_->get_written_data().size();
+  std::array<pb_byte_t, 16> other_uuid{};
+  other_uuid.fill(0x5A);
+  vehicle_->on_rx_data(make_mtu_fault(other_uuid, true));
+  vehicle_->loop();
+
+  EXPECT_EQ(completions, 1);
+  ASSERT_NE(error, nullptr);
+  EXPECT_NE(error->message().find("MTU"), std::string::npos) << error->message();
+  EXPECT_TRUE(vehicle_->get_command_queue_for_testing().empty());
+
+  for (int i = 0; i < 6; ++i) {
+    vehicle_->loop();
+  }
+  EXPECT_EQ(mock_ble_->get_written_data().size(), writes_before_fault);
+}
+
+TEST_F(VehicleTest, UnattributedNonMtuFaultLeavesInFlightCommandAlone) {
   vehicle_->set_connected(true);
   vehicle_->set_sleep_state(TeslaBLE::SleepState::AWAKE);
   int completions = 0;
@@ -3446,15 +3505,6 @@ TEST_F(VehicleTest, StaleMtuFaultAndUnattributedNonMtuFaultLeaveInFlightCommandA
   vehicle_->loop();
   complete_infotainment_handshake(*vehicle_, *mock_ble_);
 
-  // A fault that names a different request must not fail the in-flight one.
-  std::array<pb_byte_t, 16> other_uuid{};
-  other_uuid.fill(0x5A);
-  auto stale = with_request_uuid(
-      make_signed_status_fault(UniversalMessage_MessageFault_E_MESSAGEFAULT_ERROR_RESPONSE_MTU_EXCEEDED), other_uuid);
-  vehicle_->on_rx_data(stale);
-  vehicle_->loop();
-
-  // Non-MTU faults without a UUID stay dropped as before.
   vehicle_->on_rx_data(make_signed_status_fault(UniversalMessage_MessageFault_E_MESSAGEFAULT_ERROR_INVALID_COMMAND));
   vehicle_->loop();
 

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Added
+
+- `GetVehicleData` requests offer zlib-compressed replies when zlib is
+  available, and authenticated infotainment replies marked compressed are
+  inflated (one stream, 4 KB cap) before `CarServer.Response` is decoded.
+  The flags are the unpublished bits from teslamotors/vehicle-command#547;
+  the approach follows yoziru/tesla-ble#142.
+
+### Fixed
+
+- `ERROR_RESPONSE_MTU_EXCEEDED` ends the in-flight command immediately, even
+  when the fault's request UUID or routing address does not match. Resending
+  gets the same fault. This covers every vehicle-data group, including
+  Closures State.
+
 ## 6.6.0
 
 Crypto now goes through the PSA Crypto API, so the library builds on Mbed TLS
