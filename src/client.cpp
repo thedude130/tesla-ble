@@ -42,6 +42,8 @@ namespace {
 // Per-message expiry in seconds (protocol anti-replay window).
 // Must be long enough for BLE transmission + clock drift between
 // ESP32 and vehicle, but short enough to limit replay attacks.
+// Applied when the request is built, which is at send time, not when it is queued.
+// vehicle-command uses the same 5s default and signs again on each authorized attempt.
 constexpr int EXPIRES_AT_SECONDS = 5;
 
 // Extra RoutableMessage flags for GetVehicleData requests: offer zlib-compressed

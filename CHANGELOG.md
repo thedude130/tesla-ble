@@ -16,6 +16,15 @@
   when the fault's request UUID or routing address does not match. Resending
   gets the same fault. This covers every vehicle-data group, including
   Closures State.
+- `ERROR_TIME_EXPIRED` refreshes that domain's session clock and signs the
+  in-flight command once, even when the fault's request UUID or routing
+  address does not match. A second fault ends the command instead of replaying
+  the expired ciphertext until the retry budget (~17s) is gone. An identical
+  resend is also skipped once the signature's 5s expiry would already be
+  rejected; the request is signed again at send time. A fault from another
+  domain does not cancel the command in flight.
+- Warning and error lines for these faults include the VIN's last six
+  characters, so two cars in one process can be told apart.
 
 ## 6.6.0
 
