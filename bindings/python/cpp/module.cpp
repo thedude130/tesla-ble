@@ -595,6 +595,28 @@ Persistent storage for keys and sessions. Subclass and implement:
           [](TeslaBLE::Vehicle &self, const py::object &callback) { self.open_frunk(wrap_result_callback(callback)); },
           py::arg("on_complete") = py::none())
       .def(
+          "close_frunk",
+          [](TeslaBLE::Vehicle &self, const py::object &callback) { self.close_frunk(wrap_result_callback(callback)); },
+          py::arg("on_complete") = py::none())
+      .def(
+          "stop_frunk",
+          [](TeslaBLE::Vehicle &self, const py::object &callback) { self.stop_frunk(wrap_result_callback(callback)); },
+          py::arg("on_complete") = py::none())
+      .def(
+          "open_tonneau",
+          [](TeslaBLE::Vehicle &self, const py::object &callback) { self.open_tonneau(wrap_result_callback(callback)); },
+          py::arg("on_complete") = py::none())
+      .def(
+          "close_tonneau",
+          [](TeslaBLE::Vehicle &self, const py::object &callback) {
+            self.close_tonneau(wrap_result_callback(callback));
+          },
+          py::arg("on_complete") = py::none())
+      .def(
+          "stop_tonneau",
+          [](TeslaBLE::Vehicle &self, const py::object &callback) { self.stop_tonneau(wrap_result_callback(callback)); },
+          py::arg("on_complete") = py::none())
+      .def(
           "open_charge_port",
           [](TeslaBLE::Vehicle &self, const py::object &callback) {
             self.open_charge_port(wrap_result_callback(callback));

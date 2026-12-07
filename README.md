@@ -55,6 +55,10 @@ resend; bytes of a reply postpone that resend, so a long transfer is not cut
 off. Fault logs include the last six characters of the VIN.
 A user command skips status polls that have not been sent. The request already
 on the wire is left to finish, matching vehicle-command's one-in-flight send.
+`close_frunk` and `stop_frunk` send `CLOSE` and `STOP` on `frontTrunk` for a
+powered frunk. `open_frunk` is unchanged. `open_tonneau`, `close_tonneau`, and
+`stop_tonneau` send `OPEN`, `CLOSE`, and `STOP` on `tonneau`, matching
+vehicle-command. Other vehicles ignore those fields.
 Command names are diagnostic labels, not authentication or refresh policy.
 
 `set_seat_climate()` sends one heat/cool request; the car handles exclusivity.

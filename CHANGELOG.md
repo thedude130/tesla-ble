@@ -9,6 +9,12 @@
   inflated (one stream, 4 KB cap) before `CarServer.Response` is decoded.
   The flags are the unpublished bits from teslamotors/vehicle-command#547;
   the approach follows yoziru/tesla-ble#142.
+- `close_frunk` and `stop_frunk` send `ClosureMoveRequest.frontTrunk` with
+  `CLOSURE_MOVE_TYPE_CLOSE` and `CLOSURE_MOVE_TYPE_STOP`. Close is the same
+  verb `CloseTrunk` and `CloseTonneau` use. `open_frunk` is unchanged.
+- `open_tonneau`, `close_tonneau`, and `stop_tonneau` send
+  `ClosureMoveRequest.tonneau` with `OPEN`, `CLOSE`, and `STOP`, matching
+  vehicle-command `OpenTonneau`, `CloseTonneau`, and `StopTonneau`.
 
 ### Fixed
 

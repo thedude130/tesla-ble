@@ -1908,6 +1908,38 @@ void TeslaBLE::Vehicle::open_frunk(Command::OperationResultCallback on_complete)
   send_vcsec_closure_("Open Frunk", request, std::move(on_complete));
 }
 
+void TeslaBLE::Vehicle::close_frunk(Command::OperationResultCallback on_complete) {
+  // Same close verb CloseTrunk and CloseTonneau use. OpenFrunk in
+  // vehicle-command is MOVE and is documented as open-only.
+  VCSEC_ClosureMoveRequest request = VCSEC_ClosureMoveRequest_init_zero;
+  request.frontTrunk = VCSEC_ClosureMoveType_E_CLOSURE_MOVE_TYPE_CLOSE;
+  send_vcsec_closure_("Close Frunk", request, std::move(on_complete));
+}
+
+void TeslaBLE::Vehicle::stop_frunk(Command::OperationResultCallback on_complete) {
+  VCSEC_ClosureMoveRequest request = VCSEC_ClosureMoveRequest_init_zero;
+  request.frontTrunk = VCSEC_ClosureMoveType_E_CLOSURE_MOVE_TYPE_STOP;
+  send_vcsec_closure_("Stop Frunk", request, std::move(on_complete));
+}
+
+void TeslaBLE::Vehicle::open_tonneau(Command::OperationResultCallback on_complete) {
+  VCSEC_ClosureMoveRequest request = VCSEC_ClosureMoveRequest_init_zero;
+  request.tonneau = VCSEC_ClosureMoveType_E_CLOSURE_MOVE_TYPE_OPEN;
+  send_vcsec_closure_("Open Tonneau", request, std::move(on_complete));
+}
+
+void TeslaBLE::Vehicle::close_tonneau(Command::OperationResultCallback on_complete) {
+  VCSEC_ClosureMoveRequest request = VCSEC_ClosureMoveRequest_init_zero;
+  request.tonneau = VCSEC_ClosureMoveType_E_CLOSURE_MOVE_TYPE_CLOSE;
+  send_vcsec_closure_("Close Tonneau", request, std::move(on_complete));
+}
+
+void TeslaBLE::Vehicle::stop_tonneau(Command::OperationResultCallback on_complete) {
+  VCSEC_ClosureMoveRequest request = VCSEC_ClosureMoveRequest_init_zero;
+  request.tonneau = VCSEC_ClosureMoveType_E_CLOSURE_MOVE_TYPE_STOP;
+  send_vcsec_closure_("Stop Tonneau", request, std::move(on_complete));
+}
+
 void TeslaBLE::Vehicle::open_charge_port(Command::OperationResultCallback on_complete) {
   VCSEC_ClosureMoveRequest request = VCSEC_ClosureMoveRequest_init_zero;
   request.chargePort = VCSEC_ClosureMoveType_E_CLOSURE_MOVE_TYPE_OPEN;
