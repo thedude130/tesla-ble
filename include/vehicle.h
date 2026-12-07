@@ -317,6 +317,13 @@ class Vehicle {
   void open_trunk(Command::OperationResultCallback on_complete = nullptr);
   void close_trunk(Command::OperationResultCallback on_complete = nullptr);
   void open_frunk(Command::OperationResultCallback on_complete = nullptr);
+  // Close and stop are for a powered frunk (Cybertruck). Other cars ignore them.
+  void close_frunk(Command::OperationResultCallback on_complete = nullptr);
+  void stop_frunk(Command::OperationResultCallback on_complete = nullptr);
+  // Cybertruck tonneau (the bed cover). No effect on other vehicles.
+  void open_tonneau(Command::OperationResultCallback on_complete = nullptr);
+  void close_tonneau(Command::OperationResultCallback on_complete = nullptr);
+  void stop_tonneau(Command::OperationResultCallback on_complete = nullptr);
   void open_charge_port(Command::OperationResultCallback on_complete = nullptr);
   void close_charge_port(Command::OperationResultCallback on_complete = nullptr);
   void unlatch_driver_door(Command::OperationResultCallback on_complete = nullptr);

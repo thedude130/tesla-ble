@@ -44,6 +44,12 @@
   unset, matching `protocol.GetError`.
 - Warning and error lines for these faults include the VIN's last six
   characters, so two cars in one process can be told apart.
+- `close_frunk` and `stop_frunk` send `ClosureMoveRequest.frontTrunk` with
+  `CLOSURE_MOVE_TYPE_CLOSE` and `CLOSURE_MOVE_TYPE_STOP`. Close is the same
+  verb `CloseTrunk` and `CloseTonneau` use. `open_frunk` is unchanged.
+- `open_tonneau`, `close_tonneau`, and `stop_tonneau` send
+  `ClosureMoveRequest.tonneau` with `OPEN`, `CLOSE`, and `STOP`, matching
+  vehicle-command `OpenTonneau`, `CloseTonneau`, and `StopTonneau`.
 
 ## 6.6.0
 
