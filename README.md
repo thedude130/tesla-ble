@@ -40,6 +40,12 @@ vehicle credentials, pairing evidence and host-owned last-known telemetry.
 means the protocol completion condition was received, not that refreshed
 telemetry proves the requested state. A lost reply can leave an unknown outcome
 even after retries; retries reuse the encoded request within the same session.
+`GetVehicleData` requests set the unpublished zlib-support flag when this build
+links zlib (teslamotors/vehicle-command#547, yoziru/tesla-ble#142). An
+authenticated infotainment reply marked compressed is inflated, up to 4 KB,
+before it is decoded. `ERROR_RESPONSE_MTU_EXCEEDED` ends that command instead
+of resending it: the car returns the same fault for a request it has already
+refused, including when the fault names a different request UUID.
 Command names are diagnostic labels, not authentication or refresh policy.
 
 `set_seat_climate()` sends one heat/cool request; the car handles exclusivity.
