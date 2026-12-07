@@ -46,6 +46,15 @@ authenticated infotainment reply marked compressed is inflated, up to 4 KB,
 before it is decoded. `ERROR_RESPONSE_MTU_EXCEEDED` ends that command instead
 of resending it: the car returns the same fault for a request it has already
 refused, including when the fault names a different request UUID.
+Authenticated requests use a 10-second `expires_at`. The signature is built
+before the asynchronous BLE flush, and the car checks that timestamp when it
+accepts the request, not when the reply finishes. `ERROR_TIME_EXPIRED` applies
+session info attached to the fault, or requests a new session, and signs the
+in-flight command once. A second fault ends it. Silence gets one identical
+resend; bytes of a reply postpone that resend, so a long transfer is not cut
+off. Fault logs include the last six characters of the VIN.
+A user command skips status polls that have not been sent. The request already
+on the wire is left to finish, matching vehicle-command's one-in-flight send.
 Command names are diagnostic labels, not authentication or refresh policy.
 
 `set_seat_climate()` sends one heat/cool request; the car handles exclusivity.
