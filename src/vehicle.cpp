@@ -1014,12 +1014,12 @@ void TeslaBLE::Vehicle::handle_message_(UniversalMessage_RoutableMessage msg) {
     return;
   }
   // ERROR_TIME_EXPIRED means this ciphertext's expires_at is already past. The
-  // fault often names a request UUID or routing address that is not this
-  // request's (the same attribution gap as RESPONSE_MTU_EXCEEDED). Replaying
-  // those bytes fails the same way until the retry budget is gone (~17s).
-  // Refresh the session clock and sign once. A second fault ends the command.
+  // fault often arrives with session info, and often names a request UUID or
+  // routing address that is not this request's. Replaying those bytes fails
+  // the same way until the retry budget is gone (~19s). Refresh the session
+  // clock and sign once. A second fault for the new signature ends the command.
   // A fault from another domain is left alone so it cannot cancel an unrelated
-  // command. A session-info payload is a handshake and is handled below.
+  // command.
   if (is_time_expired_status_(msg)) {
     handle_time_expired_fault_(msg);
     return;
@@ -2287,10 +2287,11 @@ std::string TeslaBLE::Vehicle::vehicle_label_() const {
 }
 
 bool TeslaBLE::Vehicle::is_time_expired_status_(const UniversalMessage_RoutableMessage &msg) const {
-  return msg.which_payload != UniversalMessage_RoutableMessage_session_info_tag && msg.has_signedMessageStatus &&
-         msg.signedMessageStatus.operation_status == UniversalMessage_OperationStatus_E_OPERATIONSTATUS_ERROR &&
-         msg.signedMessageStatus.signed_message_fault ==
-             UniversalMessage_MessageFault_E_MESSAGEFAULT_ERROR_TIME_EXPIRED;
+  // The car often sends this fault together with session info so the client can
+  // resync its clock (vehicle-command does the same). It also sets the fault
+  // even when operation_status is left unset. Either shape is the expiry.
+  return msg.has_signedMessageStatus && msg.signedMessageStatus.signed_message_fault ==
+                                            UniversalMessage_MessageFault_E_MESSAGEFAULT_ERROR_TIME_EXPIRED;
 }
 
 void TeslaBLE::Vehicle::recover_time_expired_(const std::shared_ptr<Command> &command, UniversalMessage_Domain domain) {

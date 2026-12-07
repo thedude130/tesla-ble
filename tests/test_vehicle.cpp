@@ -1829,26 +1829,13 @@ TEST_F(VehicleTest, ErrorTimeExpiredTriggersSessionResetAndReAuth) {
       command->next_retry_time = std::chrono::steady_clock::now() - std::chrono::milliseconds(1);
     }
 
-    // Step 4 — inject ERROR_TIME_EXPIRED response
+    // The car attaches session info to ERROR_TIME_EXPIRED so the client can
+    // resync. That payload used to hide the fault, and the expired ciphertext
+    // was resent until max retries.
     auto error_frame =
         with_request_uuid(make_error_time_expired_message(UniversalMessage_Domain_DOMAIN_VEHICLE_SECURITY),
                           extract_request_uuid(writes_before.back()));
     ASSERT_GT(error_frame.size(), 0) << "Should build error message";
-    {
-      Client parser;
-      UniversalMessage_RoutableMessage message = UniversalMessage_RoutableMessage_init_default;
-      ASSERT_EQ(parser.parse_universal_message(error_frame.data() + 2, error_frame.size() - 2, &message),
-                TeslaBLE_Status_E_OK);
-      if (scenario < 2) {
-        vehicle_->on_rx_data(error_frame);
-        vehicle_->loop();
-        EXPECT_TRUE(command->awaiting_response());
-        EXPECT_EQ(command->retry_count, scenario % 2);
-      }
-      message.which_payload = 0;
-      error_frame = frame_universal_message(message);
-      ASSERT_FALSE(error_frame.empty());
-    }
 
     mock_ble_->clear_written_data();
     vehicle_->on_rx_data(error_frame);
@@ -3580,6 +3567,58 @@ TEST_F(VehicleTest, UnmatchedTimeExpiredResignsOnceThenFails) {
     vehicle_->loop();
   }
   EXPECT_EQ(mock_ble_->get_written_data().size(), writes_after_resign);
+}
+
+TEST_F(VehicleTest, TimeExpiredWithSessionInfoDoesNotReplayExpiredRequest) {
+  // Field shape: fault plus session info, operation_status left unset, UUID not ours.
+  vehicle_->set_connected(true);
+  vehicle_->set_sleep_state(TeslaBLE::SleepState::AWAKE);
+  std::unique_ptr<CommandError> error;
+  int completions = 0;
+  vehicle_->send_command_result(
+      UniversalMessage_Domain_DOMAIN_INFOTAINMENT, "Flash Lights",
+      [](Client *client, uint8_t *buff, size_t *len) {
+        return client->build_car_server_vehicle_action_message(
+            buff, len, CarServer_VehicleAction_vehicleControlFlashLightsAction_tag, nullptr);
+      },
+      [&](TeslaBLE::OperationResult result) {
+        ++completions;
+        error = result.release_error();
+      });
+  vehicle_->loop();
+  complete_infotainment_handshake(*vehicle_, *mock_ble_);
+  const auto original = mock_ble_->get_written_data().back();
+
+  Client parser;
+  UniversalMessage_RoutableMessage fault = UniversalMessage_RoutableMessage_init_default;
+  auto framed = make_error_time_expired_message(UniversalMessage_Domain_DOMAIN_INFOTAINMENT);
+  ASSERT_FALSE(framed.empty());
+  ASSERT_EQ(parser.parse_universal_message(framed.data() + 2, framed.size() - 2, &fault), TeslaBLE_Status_E_OK);
+  fault.signedMessageStatus.operation_status = UniversalMessage_OperationStatus_E_OPERATIONSTATUS_OK;
+  fault.request_uuid.size = 16;
+  std::fill_n(fault.request_uuid.bytes, fault.request_uuid.size, static_cast<pb_byte_t>(0x5A));
+  const auto writes_before = mock_ble_->get_written_data().size();
+  vehicle_->on_rx_data(frame_universal_message(fault));
+  vehicle_->loop();
+
+  EXPECT_EQ(completions, 0);
+  ASSERT_GT(mock_ble_->get_written_data().size(), writes_before);
+  const auto &recovery_frame = mock_ble_->get_written_data().back();
+  EXPECT_NE(recovery_frame, original);
+  UniversalMessage_RoutableMessage recovery = UniversalMessage_RoutableMessage_init_default;
+  auto recovery_bytes = recovery_frame;
+  ASSERT_EQ(parser.parse_universal_message(recovery_bytes.data() + 2, recovery_bytes.size() - 2, &recovery),
+            TeslaBLE_Status_E_OK);
+  EXPECT_EQ(recovery.which_payload, UniversalMessage_RoutableMessage_session_info_request_tag);
+
+  for (int i = 0; i < 6; ++i) {
+    auto command = vehicle_->get_command_queue_for_testing().front();
+    command->last_tx_at = std::chrono::steady_clock::now() - std::chrono::seconds(2);
+    command->next_retry_time = std::chrono::steady_clock::now() - std::chrono::milliseconds(1);
+    vehicle_->loop();
+  }
+  EXPECT_EQ(completions, 0);
+  EXPECT_EQ(mock_ble_->get_written_data().back(), recovery_frame);
 }
 
 TEST_F(VehicleTest, SlowReplyKeepsTheOriginalSignature) {

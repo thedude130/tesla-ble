@@ -1,30 +1,37 @@
-# Changelog
+#Changelog
 
-## Unreleased
+##Unreleased
 
-### Added
+    ## #Added
 
-- `GetVehicleData` requests offer zlib-compressed replies when zlib is
-  available, and authenticated infotainment replies marked compressed are
-  inflated (one stream, 4 KB cap) before `CarServer.Response` is decoded.
-  The flags are the unpublished bits from teslamotors/vehicle-command#547;
-  the approach follows yoziru/tesla-ble#142.
+    - `GetVehicleData` requests offer zlib - compressed replies when zlib is available,
+    and authenticated infotainment replies marked compressed are inflated(one stream, 4 KB cap) before `CarServer
+                .Response` is decoded.The flags are the unpublished bits from teslamotors
+            / vehicle
+        - command #547;
+the approach follows yoziru / tesla -
+    ble #142.
 
-### Fixed
+    ## #Fixed
 
-- `ERROR_RESPONSE_MTU_EXCEEDED` ends the in-flight command immediately, even
-  when the fault's request UUID or routing address does not match. Resending
-  gets the same fault. This covers every vehicle-data group, including
-  Closures State.
-- `ERROR_TIME_EXPIRED` refreshes that domain's session clock and signs the
-  in-flight command once, even when the fault's request UUID or routing
-  address does not match. A second fault ends the command instead of replaying
-  the rejected ciphertext until the retry budget (~17s) is gone. A fault from
-  another domain does not cancel the command in flight. A reply that is merely
-  slow is not treated as expiry: the car checks `expires_at` when it accepts
-  the request, and a long Drive State transfer or a flash just after wake keeps
-  the original signature. Incoming reply bytes postpone the resend, matching
-  vehicle-command's inter-chunk receive timeout.
+    - `ERROR_RESPONSE_MTU_EXCEEDED` ends the in - flight command immediately,
+    even when the fault's request UUID or routing address does not match. Resending gets the same fault.This covers
+            every vehicle -
+        data group,
+    including Closures State.- `ERROR_TIME_EXPIRED` refreshes that domain's session clock and signs the in -
+        flight command once,
+    even when the fault's request UUID or routing address does not match.The car often attaches session info
+        to this fault,
+    and sometimes sets the fault without `operation_status`; both still refresh
+  once instead of replaying the rejected ciphertext for the retry budget
+  (~19s). A second fault, once the new signature has been sent, ends the
+  command. A duplicate that arrives while that refresh is still in progress
+  does not consume the retry, and a fault from another domain does not cancel
+  the command in flight. A reply that is merely slow is not treated as
+  expiry: the car checks `expires_at` when it accepts the request, and a long
+  Drive State transfer or a flash just after wake keeps the original signature.
+  Incoming reply bytes postpone the resend, matching vehicle-command's
+  inter-chunk receive timeout.
 - Warning and error lines for these faults include the VIN's last six
   characters, so two cars in one process can be told apart.
 
