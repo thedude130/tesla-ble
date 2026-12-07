@@ -151,6 +151,8 @@ struct Command {
   // ERROR_TIME_EXPIRED: one session-clock refresh is in progress, then one fresh signature.
   bool time_expired_recovery = false;
   bool fresh_signature_sent = false;
+  // One identical resend of the current ciphertext has been scheduled.
+  bool response_resent = false;
   uint8_t auth_resends = 0;
   UniversalMessage_Domain auth_request_domain = UniversalMessage_Domain_DOMAIN_BROADCAST;
 

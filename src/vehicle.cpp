@@ -540,12 +540,18 @@ void TeslaBLE::Vehicle::initiate_wake_sequence_(const std::shared_ptr<Command> &
 }
 
 void TeslaBLE::Vehicle::retry_command(const std::shared_ptr<Command> &command) {
-  // A missing reply is not proof the signature expired. Drive State replies and
-  // a flash just after wake routinely take longer than expires_at to finish
-  // arriving, and the car checks expires_at when it accepts the request, not
-  // when it finishes the reply. Rebuilding here used to discard that reply.
-  // ERROR_TIME_EXPIRED from the car is handled separately: one new signature,
-  // then stop, instead of replaying the rejected ciphertext.
+  // vehicle-command's trySend treats a wait timeout as PossibleSuccess, so
+  // ShouldRetry is false and the command is not retransmitted. BLE only drops
+  // a partial buffer when the gap between chunks exceeds one second; it does
+  // not resend the command. One identical resend covers a lost notification.
+  // A second silence ends the command. Bytes of a reply postpone this (see
+  // on_rx_data), so a long Drive State transfer is not cut off. Auth and wake
+  // use the same function but are not in WAITING_FOR_RESPONSE.
+  if (command->state == CommandState::WAITING_FOR_RESPONSE && command->response_resent) {
+    LOG_ERROR("[%s] %s: no reply after one resend; not retrying", vehicle_label_().c_str(), command->name.c_str());
+    mark_command_failed_(command, CommandError::max_retries_exceeded(command->name, command->request_accepted));
+    return;
+  }
   if (command->retry_count >= MAX_RETRIES) {
     LOG_ERROR("[%s] Max retries exceeded for command: %s", vehicle_label_().c_str(), command->name.c_str());
     mark_command_failed_(command, CommandError::max_retries_exceeded(command->name, command->request_accepted));
@@ -579,7 +585,8 @@ void TeslaBLE::Vehicle::retry_command(const std::shared_ptr<Command> &command) {
     return;
   switch (command->state) {
     case CommandState::WAITING_FOR_RESPONSE:
-      // No reply in time, session unchanged: send the same message again
+      // No reply in time, session unchanged: send the same message again, once.
+      command->response_resent = true;
       command->state = CommandState::READY;
       command->resend_encoded = true;
       break;
@@ -607,6 +614,7 @@ void TeslaBLE::Vehicle::process_ready_command_(const std::shared_ptr<Command> &c
     }
     command->encoded_request.assign(buffer.begin(), buffer.begin() + len);
     capture_request_(command->encoded_request, request_);
+    command->response_resent = false;
     if (command->time_expired_recovery) {
       command->fresh_signature_sent = true;
     }
@@ -2408,11 +2416,13 @@ void TeslaBLE::Vehicle::accept_refreshed_clock_(const std::shared_ptr<Command> &
 void TeslaBLE::Vehicle::handle_signed_message_error_(const UniversalMessage_RoutableMessage &msg,
                                                      UniversalMessage_Domain domain, bool &has_session_error,
                                                      bool session_updated) {
-  if (msg.signedMessageStatus.operation_status != UniversalMessage_OperationStatus_E_OPERATIONSTATUS_ERROR) {
+  // vehicle-command GetError uses the fault whenever it is set, before it
+  // looks at operation_status. A fault with operation_status left unset is
+  // still that fault. ERROR/WAIT/OK with no fault is not a signed-message error.
+  auto fault = msg.signedMessageStatus.signed_message_fault;
+  if (fault == UniversalMessage_MessageFault_E_MESSAGEFAULT_ERROR_NONE) {
     return;
   }
-
-  auto fault = msg.signedMessageStatus.signed_message_fault;
   LOG_ERROR("[%s] Signed message error from %s: %s", vehicle_label_().c_str(), domain_to_string(domain),
             message_fault_to_string(fault));
 

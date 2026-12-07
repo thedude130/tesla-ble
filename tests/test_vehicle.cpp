@@ -1733,19 +1733,15 @@ TEST_F(VehicleTest, ResponseTimeoutResendsTheSameMessage) {
 
   const auto resend = mock_ble_->get_written_data().back();
   EXPECT_EQ(resend, first_send) << "A resend must be the identical message (same counter), not a rebuilt one";
-  for (int i = 0; i < 6 && !command_queue.empty(); ++i) {
-    command->last_tx_at = std::chrono::steady_clock::now() - std::chrono::seconds(2);
-    vehicle_->loop();
-    command->next_retry_time = std::chrono::steady_clock::now() - std::chrono::milliseconds(1);
-    vehicle_->loop();
-  }
+  const auto writes_after_resend = mock_ble_->get_written_data().size();
+  // A second silence ends the command. vehicle-command does not keep retransmitting.
+  command->last_tx_at = std::chrono::steady_clock::now() - std::chrono::seconds(2);
+  vehicle_->loop();
   EXPECT_TRUE(command_queue.empty());
   EXPECT_EQ(completions, 1);
   ASSERT_NE(error, nullptr);
   EXPECT_TRUE(error->may_have_succeeded()) << "A lost reply is not proof that the vehicle did not execute";
-  for (size_t i = 2; i < mock_ble_->get_written_data().size(); ++i) {
-    EXPECT_EQ(mock_ble_->get_written_data()[i], first_send);
-  }
+  EXPECT_EQ(mock_ble_->get_written_data().size(), writes_after_resend);
 }
 
 // ============================================================================

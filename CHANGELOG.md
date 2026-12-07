@@ -30,6 +30,18 @@
   request, and a long Drive State transfer or a flash just after wake keeps
   the original signature. Incoming reply bytes postpone the resend, matching
   vehicle-command's inter-chunk receive timeout.
+- A command that receives no reply bytes is resent once, then ends. That
+  matches vehicle-command: a wait timeout may have succeeded, so `ShouldRetry`
+  is false, and BLE only discards a partial buffer after a one-second gap
+  between chunks. It does not retransmit the command for the whole retry
+  budget. Chunks of a reply still postpone the wait, so a long Drive State
+  transfer is not cut off.
+- Authenticated requests are given a 10-second lifetime. vehicle-command's
+  5-second default applies only when the caller sets no deadline;
+  `session.authorize` otherwise uses the full context deadline. This client
+  signs before the asynchronous BLE flush, so the lifetime covers that delay.
+- A signed-message fault is handled even when `operation_status` is left
+  unset, matching `protocol.GetError`.
 - Warning and error lines for these faults include the VIN's last six
   characters, so two cars in one process can be told apart.
 
