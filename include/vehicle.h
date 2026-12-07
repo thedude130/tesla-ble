@@ -144,8 +144,6 @@ struct Command {
   std::chrono::steady_clock::time_point phase_started_at;
   std::chrono::steady_clock::time_point last_tx_at;
   std::chrono::steady_clock::time_point wake_poll_at;
-  // When the current encoded_request was signed. Not updated on an identical resend.
-  std::chrono::steady_clock::time_point signed_at{};
   uint8_t retry_count = 0;
   // Small members of the two blocks below, kept here to avoid padding
   bool resend_encoded = false;
@@ -153,17 +151,15 @@ struct Command {
   // ERROR_TIME_EXPIRED: one session-clock refresh is in progress, then one fresh signature.
   bool time_expired_recovery = false;
   bool fresh_signature_sent = false;
-  // A response timeout rebuilt the request because the previous signature would be rejected.
-  bool expiry_resigned = false;
   uint8_t auth_resends = 0;
   UniversalMessage_Domain auth_request_domain = UniversalMessage_Domain_DOMAIN_BROADCAST;
 
   // The encoded request as last sent. A resend after a response timeout writes
   // these same bytes (as vehicle-command does): the car treats a repeat as a
   // duplicate instead of a new command, so a command that did arrive (only the
-  // reply was lost) is not executed twice. The signature's expires_at is fixed
-  // in those bytes. Once it would be rejected, the request is signed again at
-  // send time instead of replayed. resend_encoded: the next send writes these
+  // reply was lost) is not executed twice. A slow reply is not an expiry: the
+  // car checks expires_at when it accepts the request. Rebuilt when the car
+  // returns ERROR_TIME_EXPIRED. resend_encoded: the next send writes these
   // bytes again.
   std::vector<uint8_t> encoded_request;
 
@@ -412,9 +408,6 @@ class Vehicle {
       std::chrono::seconds(4);  // Max age for stale session info responses (from Go impl)
   static constexpr auto TRANSPORT_RETRY_INTERVAL =
       std::chrono::seconds(1);  // Transport-layer retry interval (from Go impl)
-  // expires_at is 5s from signing (EXPIRES_AT_SECONDS in client.cpp). An identical
-  // resend after this is ERROR_TIME_EXPIRED, so the request is signed again instead.
-  static constexpr auto REQUEST_SIGNATURE_RESEND_LIMIT = std::chrono::seconds(4);
   // Unanswered session info request: resent unchanged this many times, one
   // TRANSPORT_RETRY_INTERVAL apart, within AUTH_RESPONSE_TIMEOUT
   static constexpr uint8_t MAX_AUTH_RESENDS = 10;
@@ -550,7 +543,6 @@ class Vehicle {
   bool is_time_expired_status_(const UniversalMessage_RoutableMessage &msg) const;
   void handle_time_expired_fault_(const UniversalMessage_RoutableMessage &msg);
   void recover_time_expired_(const std::shared_ptr<Command> &command, UniversalMessage_Domain domain);
-  bool signature_expired_for_resend_(const std::shared_ptr<Command> &command) const;
   std::string vehicle_label_() const;
   void send_infotainment_poll_(const std::string &name, int32_t data_type, WakePolicy wake_policy);
   void initiate_auth_for_domain_(const std::shared_ptr<Command> &command, UniversalMessage_Domain domain,

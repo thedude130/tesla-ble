@@ -532,29 +532,12 @@ void TeslaBLE::Vehicle::initiate_wake_sequence_(const std::shared_ptr<Command> &
 }
 
 void TeslaBLE::Vehicle::retry_command(const std::shared_ptr<Command> &command) {
-  // The stored ciphertext's expires_at was fixed when it was signed. Replaying it
-  // after that window gets ERROR_TIME_EXPIRED on every copy. Sign a new one at
-  // send time instead, once; a later expiry ends the command.
-  if (command->state == CommandState::WAITING_FOR_RESPONSE && signature_expired_for_resend_(command)) {
-    const auto label = vehicle_label_();
-    if (command->fresh_signature_sent || command->expiry_resigned) {
-      LOG_ERROR("[%s] %s: signed request expired and a fresh signature did not finish; not retrying", label.c_str(),
-                command->name.c_str());
-      mark_command_failed_(command, CommandError::time_expired(command->name));
-      return;
-    }
-    LOG_WARNING("[%s] %s: not resending an expired signature; signing a fresh request", label.c_str(),
-                command->name.c_str());
-    command->expiry_resigned = true;
-    command->encoded_request.clear();
-    command->resend_encoded = false;
-    command->state = CommandState::READY;
-    command->retry_count = 0;
-    command->next_retry_delay = std::chrono::milliseconds(0);
-    command->next_retry_time = std::chrono::steady_clock::now();
-    return;
-  }
-
+  // A missing reply is not proof the signature expired. Drive State replies and
+  // a flash just after wake routinely take longer than expires_at to finish
+  // arriving, and the car checks expires_at when it accepts the request, not
+  // when it finishes the reply. Rebuilding here used to discard that reply.
+  // ERROR_TIME_EXPIRED from the car is handled separately: one new signature,
+  // then stop, instead of replaying the rejected ciphertext.
   if (command->retry_count >= MAX_RETRIES) {
     LOG_ERROR("[%s] Max retries exceeded for command: %s", vehicle_label_().c_str(), command->name.c_str());
     mark_command_failed_(command, CommandError::max_retries_exceeded(command->name, command->request_accepted));
@@ -616,7 +599,6 @@ void TeslaBLE::Vehicle::process_ready_command_(const std::shared_ptr<Command> &c
     }
     command->encoded_request.assign(buffer.begin(), buffer.begin() + len);
     capture_request_(command->encoded_request, request_);
-    command->signed_at = std::chrono::steady_clock::now();
     if (command->time_expired_recovery) {
       command->fresh_signature_sent = true;
     }
@@ -797,6 +779,12 @@ bool Vehicle::is_domain_authenticated_(UniversalMessage_Domain domain) {
 void TeslaBLE::Vehicle::on_rx_data(const std::vector<uint8_t> &data) {
   if (data.empty()) {
     return;
+  }
+  // vehicle-command's BLE rx timeout is the gap between chunks, not time since
+  // the request was queued. A long Drive State reply is still arriving; resending
+  // would replace it. The timer below is last_tx_at, which the response wait uses.
+  if (auto cmd = peek_command_(); cmd && cmd->state == CommandState::WAITING_FOR_RESPONSE) {
+    cmd->last_tx_at = std::chrono::steady_clock::now();
   }
   if (data.size() >= MAX_RX_BUFFER_SIZE) {
     rx_buffer_.assign(data.end() - MAX_RX_BUFFER_SIZE, data.end());
@@ -2296,13 +2284,6 @@ std::string TeslaBLE::Vehicle::vehicle_label_() const {
     return vin;
   }
   return "vehicle";
-}
-
-bool TeslaBLE::Vehicle::signature_expired_for_resend_(const std::shared_ptr<Command> &command) const {
-  if (command->signed_at.time_since_epoch().count() == 0) {
-    return false;
-  }
-  return std::chrono::steady_clock::now() - command->signed_at >= REQUEST_SIGNATURE_RESEND_LIMIT;
 }
 
 bool TeslaBLE::Vehicle::is_time_expired_status_(const UniversalMessage_RoutableMessage &msg) const {

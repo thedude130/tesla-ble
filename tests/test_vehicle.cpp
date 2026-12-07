@@ -3582,27 +3582,39 @@ TEST_F(VehicleTest, UnmatchedTimeExpiredResignsOnceThenFails) {
   EXPECT_EQ(mock_ble_->get_written_data().size(), writes_after_resign);
 }
 
-TEST_F(VehicleTest, AgedSignatureIsRebuiltInsteadOfReplayed) {
+TEST_F(VehicleTest, SlowReplyKeepsTheOriginalSignature) {
+  // A reply that has not arrived within expires_at is not ERROR_TIME_EXPIRED.
+  // Rebuilding would drop a Drive State transfer or a flash that is still in flight.
   vehicle_->set_connected(true);
   vehicle_->set_sleep_state(TeslaBLE::SleepState::AWAKE);
+  int completions = 0;
   vehicle_->send_command_result(
-      UniversalMessage_Domain_DOMAIN_INFOTAINMENT, "Climate State Poll",
+      UniversalMessage_Domain_DOMAIN_INFOTAINMENT, "Drive State Poll",
       [](Client *client, uint8_t *buff, size_t *len) {
-        return client->build_car_server_get_vehicle_data_message(buff, len,
-                                                                 CarServer_GetVehicleData_getClimateState_tag);
+        return client->build_car_server_get_vehicle_data_message(buff, len, CarServer_GetVehicleData_getDriveState_tag);
       },
-      [](TeslaBLE::OperationResult) {});
+      [&](TeslaBLE::OperationResult) { ++completions; });
   vehicle_->loop();
   complete_infotainment_handshake(*vehicle_, *mock_ble_);
   auto command = vehicle_->get_command_queue_for_testing().front();
   ASSERT_EQ(command->state, CommandState::WAITING_FOR_RESPONSE);
   const auto original = mock_ble_->get_written_data().back();
-  command->signed_at = std::chrono::steady_clock::now() - std::chrono::seconds(5);
+  const auto writes_before = mock_ble_->get_written_data().size();
+
+  command->last_tx_at = std::chrono::steady_clock::now() - std::chrono::seconds(6);
+  vehicle_->on_rx_data({0x00, 0x10});
+  vehicle_->loop();
+  EXPECT_EQ(mock_ble_->get_written_data().size(), writes_before);
+  EXPECT_EQ(completions, 0);
+  EXPECT_EQ(command->state, CommandState::WAITING_FOR_RESPONSE);
+
   command->last_tx_at = std::chrono::steady_clock::now() - std::chrono::seconds(2);
   vehicle_->loop();
+  command->next_retry_time = std::chrono::steady_clock::now() - std::chrono::milliseconds(1);
   vehicle_->loop();
   ASSERT_EQ(command->state, CommandState::WAITING_FOR_RESPONSE);
-  EXPECT_NE(mock_ble_->get_written_data().back(), original);
+  EXPECT_EQ(mock_ble_->get_written_data().back(), original);
+  EXPECT_EQ(completions, 0);
 }
 
 TEST_F(VehicleTest, TimeExpiredFromOtherDomainDoesNotCancelLock) {
