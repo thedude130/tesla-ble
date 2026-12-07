@@ -543,6 +543,7 @@ class Vehicle {
   bool is_time_expired_status_(const UniversalMessage_RoutableMessage &msg) const;
   void handle_time_expired_fault_(const UniversalMessage_RoutableMessage &msg);
   void recover_time_expired_(const std::shared_ptr<Command> &command, UniversalMessage_Domain domain);
+  void accept_refreshed_clock_(const std::shared_ptr<Command> &command, UniversalMessage_Domain domain);
   std::string vehicle_label_() const;
   void send_infotainment_poll_(const std::string &name, int32_t data_type, WakePolicy wake_policy);
   void initiate_auth_for_domain_(const std::shared_ptr<Command> &command, UniversalMessage_Domain domain,

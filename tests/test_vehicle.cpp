@@ -3621,6 +3621,51 @@ TEST_F(VehicleTest, TimeExpiredWithSessionInfoDoesNotReplayExpiredRequest) {
   EXPECT_EQ(mock_ble_->get_written_data().back(), recovery_frame);
 }
 
+TEST_F(VehicleTest, TimeExpiredSessionInfoIsAppliedBeforeResigning) {
+  // The fault's session info is the new clock. Dropping it and waiting out a
+  // fresh handshake is the ~19s hold.
+  vehicle_->set_connected(true);
+  vehicle_->set_sleep_state(TeslaBLE::SleepState::AWAKE);
+  int completions = 0;
+  vehicle_->send_command_result(
+      UniversalMessage_Domain_DOMAIN_INFOTAINMENT, "Climate State Poll",
+      [](Client *client, uint8_t *buff, size_t *len) {
+        return client->build_car_server_get_vehicle_data_message(buff, len,
+                                                                 CarServer_GetVehicleData_getClimateState_tag);
+      },
+      [&](TeslaBLE::OperationResult) { ++completions; });
+  vehicle_->loop();
+  complete_infotainment_handshake(*vehicle_, *mock_ble_);
+  const auto original = mock_ble_->get_written_data().back();
+
+  std::array<pb_byte_t, 16> other_uuid{};
+  other_uuid.fill(0x5A);
+  vehicle_->on_rx_data(make_time_expired_fault(UniversalMessage_Domain_DOMAIN_INFOTAINMENT, other_uuid, false));
+  vehicle_->loop();
+  const auto session_request = mock_ble_->get_written_data().back();
+  EXPECT_NE(session_request, original);
+  size_t length = 0;
+  auto uuid = extract_request_uuid(session_request, &length);
+  auto session = make_infotainment_session_info_with_valid_hmac(uuid.data(), length);
+  Client parser;
+  UniversalMessage_RoutableMessage message = UniversalMessage_RoutableMessage_init_default;
+  ASSERT_EQ(parser.parse_universal_message(session.data() + 2, session.size() - 2, &message), TeslaBLE_Status_E_OK);
+  message.has_signedMessageStatus = true;
+  message.signedMessageStatus.operation_status = UniversalMessage_OperationStatus_E_OPERATIONSTATUS_ERROR;
+  message.signedMessageStatus.signed_message_fault = UniversalMessage_MessageFault_E_MESSAGEFAULT_ERROR_TIME_EXPIRED;
+  const auto writes_before = mock_ble_->get_written_data().size();
+  vehicle_->on_rx_data(frame_universal_message(message));
+  vehicle_->loop();
+
+  EXPECT_EQ(completions, 0);
+  ASSERT_GT(mock_ble_->get_written_data().size(), writes_before);
+  auto resigned = mock_ble_->get_written_data().back();
+  UniversalMessage_RoutableMessage sent = UniversalMessage_RoutableMessage_init_default;
+  ASSERT_EQ(parser.parse_universal_message(resigned.data() + 2, resigned.size() - 2, &sent), TeslaBLE_Status_E_OK);
+  EXPECT_NE(sent.which_payload, UniversalMessage_RoutableMessage_session_info_request_tag);
+  EXPECT_NE(resigned, original);
+}
+
 TEST_F(VehicleTest, SlowReplyKeepsTheOriginalSignature) {
   // A reply that has not arrived within expires_at is not ERROR_TIME_EXPIRED.
   // Rebuilding would drop a Drive State transfer or a flash that is still in flight.

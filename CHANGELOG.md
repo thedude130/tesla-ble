@@ -18,17 +18,18 @@
   Closures State.
 - `ERROR_TIME_EXPIRED` refreshes that domain's session clock and signs the
   in-flight command once, even when the fault's request UUID or routing
-  address does not match. The car often attaches session info to this fault,
-  and sometimes sets the fault without `operation_status`. Both still refresh
-  once instead of replaying the rejected ciphertext for the retry budget
-  (~19 s). A second fault, after the new signature has been sent, ends the
-  command. A duplicate while that refresh is still in progress does not use
-  up the retry, and a fault from another domain does not cancel the command.
-  A reply that is merely slow is not treated as expiry: the car checks
-  `expires_at` when it accepts the request, and a long Drive State transfer
-  or a flash just after wake keeps the original signature. Incoming reply
-  bytes postpone the resend, matching vehicle-command's inter-chunk receive
-  timeout.
+  address does not match. Session info attached to the fault is applied and
+  the command is signed again immediately. A handshake that does not answer
+  within 3 seconds ends the command, instead of resending the expired
+  ciphertext or the session request for the full retry budget (~19 s). A
+  second fault, after the new signature has been sent, ends the command. A
+  duplicate while that refresh is still in progress does not use up the
+  retry. A fault from another domain does not cancel a VCSEC command; an
+  infotainment reply still accepts the fault. A reply that is merely slow is
+  not treated as expiry: the car checks `expires_at` when it accepts the
+  request, and a long Drive State transfer or a flash just after wake keeps
+  the original signature. Incoming reply bytes postpone the resend, matching
+  vehicle-command's inter-chunk receive timeout.
 - Warning and error lines for these faults include the VIN's last six
   characters, so two cars in one process can be told apart.
 
