@@ -149,9 +149,7 @@ void TeslaBLE::Vehicle::send_command_result(UniversalMessage_Domain domain, cons
 
 namespace {
 
-bool is_status_poll(const TeslaBLE::Command &cmd) {
-  return cmd.name.size() >= 4 && cmd.name.compare(cmd.name.size() - 4, 4, "Poll") == 0;
-}
+bool is_status_poll(const TeslaBLE::Command &cmd) { return cmd.name.ends_with("Poll"); }
 
 }  // namespace
 

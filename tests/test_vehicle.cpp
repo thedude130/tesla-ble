@@ -3818,8 +3818,7 @@ TEST_F(VehicleTest, UserCommandDropsUnsentPolls) {
   vehicle_->set_sleep_state(TeslaBLE::SleepState::AWAKE);
   int skipped = 0;
   vehicle_->send_command_result(
-      UniversalMessage_Domain_DOMAIN_INFOTAINMENT, "Charge State Poll",
-      [](Client *, uint8_t *, size_t *) { return 0; },
+      UniversalMessage_Domain_DOMAIN_INFOTAINMENT, "Charge State Poll", [](Client *, uint8_t *, size_t *) { return 0; },
       [&](TeslaBLE::OperationResult result) {
         if (result.is_skipped()) {
           ++skipped;
