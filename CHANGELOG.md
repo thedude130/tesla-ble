@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 6.6.7
+
+### Fixed
+
+- A user command skips status polls that have not been sent, so it is not stuck
+  behind a batch of vehicle-data reads. The request already on the wire is left
+  to finish, matching vehicle-command's one-in-flight `Send`.
+
+## 6.6.6
+
 ### Added
 
 - `GetVehicleData` requests offer zlib-compressed replies when zlib is

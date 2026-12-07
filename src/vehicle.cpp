@@ -147,6 +147,35 @@ void TeslaBLE::Vehicle::send_command_result(UniversalMessage_Domain domain, cons
                                              std::move(on_phase_change)));
 }
 
+namespace {
+
+bool is_status_poll(const TeslaBLE::Command &cmd) {
+  return cmd.name.size() >= 4 && cmd.name.compare(cmd.name.size() - 4, 4, "Poll") == 0;
+}
+
+}  // namespace
+
+void TeslaBLE::Vehicle::drop_queued_polls() {
+  if (command_queue_.empty()) {
+    return;
+  }
+  std::queue<std::shared_ptr<Command>> kept;
+  while (!command_queue_.empty()) {
+    auto cmd = command_queue_.front();
+    command_queue_.pop();
+    const bool in_flight = cmd->state != CommandState::IDLE;
+    if (in_flight || !is_status_poll(*cmd)) {
+      kept.push(std::move(cmd));
+      continue;
+    }
+    LOG_DEBUG("Skipping queued poll %s so a command is not stuck behind it", cmd->name.c_str());
+    if (cmd->on_complete) {
+      cmd->on_complete(OperationResult::skipped(OperationTerminalReason::NONE));
+    }
+  }
+  command_queue_.swap(kept);
+}
+
 void TeslaBLE::Vehicle::enqueue_command_(const std::shared_ptr<Command> &cmd) {
   if (!is_connected_) {
     LOG_DEBUG("Not connected - rejecting command: %s", cmd->name.c_str());
@@ -154,6 +183,9 @@ void TeslaBLE::Vehicle::enqueue_command_(const std::shared_ptr<Command> &cmd) {
       cmd->on_complete(OperationResult::failure(CommandError::connection_lost()));
     }
     return;
+  }
+  if (!is_status_poll(*cmd)) {
+    drop_queued_polls();
   }
 
   if (command_queue_.size() >= MAX_COMMAND_QUEUE_SIZE) {

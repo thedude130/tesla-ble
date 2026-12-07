@@ -396,6 +396,13 @@ class Vehicle {
   // Hosts can use this to avoid disconnecting while work is in flight.
   size_t pending_command_count() const;
 
+  // Drop status polls that have not been sent. vehicle-command's Send waits for
+  // the one in-flight reply and does not queue another request behind it
+  // (pkg/vehicle/vehicle.go trySend, internal/dispatcher/dispatcher.go Send,
+  // pkg/connector/ble/ble.go Connection.Send). A command that is already on
+  // the wire stays; the polls sitting behind it are skipped.
+  void drop_queued_polls();
+
   void set_awake(bool awake) { sleep_state_ = awake ? SleepState::AWAKE : SleepState::ASLEEP; }
   void set_sleep_state(SleepState state) { sleep_state_ = state; }
   SleepState sleep_state() const { return sleep_state_; }
