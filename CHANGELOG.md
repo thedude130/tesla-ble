@@ -2,6 +2,65 @@
 
 ## Unreleased
 
+## 6.6.7
+
+### Fixed
+
+- A user command skips status polls that have not been sent, so it is not stuck
+  behind a batch of vehicle-data reads. The request already on the wire is left
+  to finish, matching vehicle-command's one-in-flight `Send`.
+
+## 6.6.6
+
+### Added
+
+- `GetVehicleData` requests offer zlib-compressed replies when zlib is
+  available, and authenticated infotainment replies marked compressed are
+  inflated (one stream, 4 KB cap) before `CarServer.Response` is decoded.
+  The flags are the unpublished bits from teslamotors/vehicle-command#547;
+  the approach follows yoziru/tesla-ble#142.
+
+### Fixed
+
+- `ERROR_RESPONSE_MTU_EXCEEDED` ends the in-flight command immediately, even
+  when the fault's request UUID or routing address does not match. Resending
+  gets the same fault. This covers every vehicle-data group, including
+  Closures State.
+- `ERROR_TIME_EXPIRED` refreshes that domain's session clock and signs the
+  in-flight command once, even when the fault's request UUID or routing
+  address does not match. Session info attached to the fault is applied and
+  the command is signed again immediately. A handshake that does not answer
+  within 3 seconds ends the command, instead of resending the expired
+  ciphertext or the session request for the full retry budget (~19 s). A
+  second fault, after the new signature has been sent, ends the command. A
+  duplicate while that refresh is still in progress does not use up the
+  retry. A fault from another domain does not cancel a VCSEC command; an
+  infotainment reply still accepts the fault. A reply that is merely slow is
+  not treated as expiry: the car checks `expires_at` when it accepts the
+  request, and a long Drive State transfer or a flash just after wake keeps
+  the original signature. Incoming reply bytes postpone the resend, matching
+  vehicle-command's inter-chunk receive timeout.
+- A command that receives no reply bytes is resent once, then ends. That
+  matches vehicle-command: a wait timeout may have succeeded, so `ShouldRetry`
+  is false, and BLE only discards a partial buffer after a one-second gap
+  between chunks. It does not retransmit the command for the whole retry
+  budget. Chunks of a reply still postpone the wait, so a long Drive State
+  transfer is not cut off.
+- Authenticated requests are given a 10-second lifetime. vehicle-command's
+  5-second default applies only when the caller sets no deadline;
+  `session.authorize` otherwise uses the full context deadline. This client
+  signs before the asynchronous BLE flush, so the lifetime covers that delay.
+- A signed-message fault is handled even when `operation_status` is left
+  unset, matching `protocol.GetError`.
+- Warning and error lines for these faults include the VIN's last six
+  characters, so two cars in one process can be told apart.
+- `close_frunk` and `stop_frunk` send `ClosureMoveRequest.frontTrunk` with
+  `CLOSURE_MOVE_TYPE_CLOSE` and `CLOSURE_MOVE_TYPE_STOP`. Close is the same
+  verb `CloseTrunk` and `CloseTonneau` use. `open_frunk` is unchanged.
+- `open_tonneau`, `close_tonneau`, and `stop_tonneau` send
+  `ClosureMoveRequest.tonneau` with `OPEN`, `CLOSE`, and `STOP`, matching
+  vehicle-command `OpenTonneau`, `CloseTonneau`, and `StopTonneau`.
+
 ## 6.6.0
 
 Crypto now goes through the PSA Crypto API, so the library builds on Mbed TLS

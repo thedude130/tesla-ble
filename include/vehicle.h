@@ -148,14 +148,21 @@ struct Command {
   // Small members of the two blocks below, kept here to avoid padding
   bool resend_encoded = false;
   bool request_accepted = false;
+  // ERROR_TIME_EXPIRED: one session-clock refresh is in progress, then one fresh signature.
+  bool time_expired_recovery = false;
+  bool fresh_signature_sent = false;
+  // One identical resend of the current ciphertext has been scheduled.
+  bool response_resent = false;
   uint8_t auth_resends = 0;
   UniversalMessage_Domain auth_request_domain = UniversalMessage_Domain_DOMAIN_BROADCAST;
 
   // The encoded request as last sent. A resend after a response timeout writes
   // these same bytes (as vehicle-command does): the car treats a repeat as a
   // duplicate instead of a new command, so a command that did arrive (only the
-  // reply was lost) is not executed twice. Rebuilt only after a new session.
-  // resend_encoded: the next send writes these bytes again.
+  // reply was lost) is not executed twice. A slow reply is not an expiry: the
+  // car checks expires_at when it accepts the request. Rebuilt when the car
+  // returns ERROR_TIME_EXPIRED. resend_encoded: the next send writes these
+  // bytes again.
   std::vector<uint8_t> encoded_request;
 
   // The pending session info request, resent unchanged every second while no
@@ -310,6 +317,13 @@ class Vehicle {
   void open_trunk(Command::OperationResultCallback on_complete = nullptr);
   void close_trunk(Command::OperationResultCallback on_complete = nullptr);
   void open_frunk(Command::OperationResultCallback on_complete = nullptr);
+  // Close and stop are for a powered frunk (Cybertruck). Other cars ignore them.
+  void close_frunk(Command::OperationResultCallback on_complete = nullptr);
+  void stop_frunk(Command::OperationResultCallback on_complete = nullptr);
+  // Cybertruck tonneau (the bed cover). No effect on other vehicles.
+  void open_tonneau(Command::OperationResultCallback on_complete = nullptr);
+  void close_tonneau(Command::OperationResultCallback on_complete = nullptr);
+  void stop_tonneau(Command::OperationResultCallback on_complete = nullptr);
   void open_charge_port(Command::OperationResultCallback on_complete = nullptr);
   void close_charge_port(Command::OperationResultCallback on_complete = nullptr);
   void unlatch_driver_door(Command::OperationResultCallback on_complete = nullptr);
@@ -381,6 +395,13 @@ class Vehicle {
   // Pending commands, including the current command and deferred state refreshes.
   // Hosts can use this to avoid disconnecting while work is in flight.
   size_t pending_command_count() const;
+
+  // Drop status polls that have not been sent. vehicle-command's Send waits for
+  // the one in-flight reply and does not queue another request behind it
+  // (pkg/vehicle/vehicle.go trySend, internal/dispatcher/dispatcher.go Send,
+  // pkg/connector/ble/ble.go Connection.Send). A command that is already on
+  // the wire stays; the polls sitting behind it are skipped.
+  void drop_queued_polls();
 
   void set_awake(bool awake) { sleep_state_ = awake ? SleepState::AWAKE : SleepState::ASLEEP; }
   void set_sleep_state(SleepState state) { sleep_state_ = state; }
@@ -526,7 +547,7 @@ class Vehicle {
   void handle_vcsec_message_(const UniversalMessage_RoutableMessage &msg, RequestContext *context, bool matches_request,
                              bool authenticated);
   void handle_carserver_message_(const UniversalMessage_RoutableMessage &msg, RequestContext *context,
-                                 bool authenticated);
+                                 bool authenticated, const std::vector<pb_byte_t> *inflated = nullptr);
   bool handle_session_info_message_(const UniversalMessage_RoutableMessage &msg, RequestContext &context);
   void handle_auth_timeout_common_(const std::shared_ptr<Command> &command, const std::string &domain_name,
                                    CommandState retry_state);
@@ -535,6 +556,11 @@ class Vehicle {
   void handle_wake_response_timeout_(const std::shared_ptr<Command> &command);
   void handle_signed_message_error_(const UniversalMessage_RoutableMessage &msg, UniversalMessage_Domain domain,
                                     bool &has_session_error, bool session_updated = false);
+  bool is_time_expired_status_(const UniversalMessage_RoutableMessage &msg) const;
+  void handle_time_expired_fault_(const UniversalMessage_RoutableMessage &msg);
+  void recover_time_expired_(const std::shared_ptr<Command> &command, UniversalMessage_Domain domain);
+  void accept_refreshed_clock_(const std::shared_ptr<Command> &command, UniversalMessage_Domain domain);
+  std::string vehicle_label_() const;
   void send_infotainment_poll_(const std::string &name, int32_t data_type, WakePolicy wake_policy);
   void initiate_auth_for_domain_(const std::shared_ptr<Command> &command, UniversalMessage_Domain domain,
                                  CommandState waiting_state, const std::string &domain_name);
