@@ -535,6 +535,7 @@ class Vehicle {
   void initialize_rx_buffer();
 
  private:
+  std::vector<Command::OperationResultCallback> take_queued_poll_callbacks_();
   void handle_vcsec_message_(const UniversalMessage_RoutableMessage &msg, RequestContext *context, bool matches_request,
                              bool authenticated);
   void handle_carserver_message_(const UniversalMessage_RoutableMessage &msg, RequestContext *context,

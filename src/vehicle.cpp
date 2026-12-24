@@ -153,9 +153,10 @@ bool is_status_poll(const TeslaBLE::Command &cmd) { return cmd.name.ends_with("P
 
 }  // namespace
 
-void TeslaBLE::Vehicle::drop_queued_polls() {
+std::vector<TeslaBLE::Command::OperationResultCallback> TeslaBLE::Vehicle::take_queued_poll_callbacks_() {
+  std::vector<Command::OperationResultCallback> skipped;
   if (command_queue_.empty()) {
-    return;
+    return skipped;
   }
   std::queue<std::shared_ptr<Command>> kept;
   while (!command_queue_.empty()) {
@@ -168,10 +169,17 @@ void TeslaBLE::Vehicle::drop_queued_polls() {
     }
     LOG_DEBUG("Skipping queued poll %s so a command is not stuck behind it", cmd->name.c_str());
     if (cmd->on_complete) {
-      cmd->on_complete(OperationResult::skipped(OperationTerminalReason::NONE));
+      skipped.push_back(std::move(cmd->on_complete));
     }
   }
   command_queue_.swap(kept);
+  return skipped;
+}
+
+void TeslaBLE::Vehicle::drop_queued_polls() {
+  for (auto &callback : take_queued_poll_callbacks_()) {
+    callback(OperationResult::skipped(OperationTerminalReason::NONE));
+  }
 }
 
 void TeslaBLE::Vehicle::enqueue_command_(const std::shared_ptr<Command> &cmd) {
@@ -182,8 +190,11 @@ void TeslaBLE::Vehicle::enqueue_command_(const std::shared_ptr<Command> &cmd) {
     }
     return;
   }
+  // Collect skipped polls first, push this command, then run the callbacks.
+  // A callback that enqueues another command must land behind this one.
+  std::vector<Command::OperationResultCallback> skipped;
   if (!is_status_poll(*cmd)) {
-    drop_queued_polls();
+    skipped = take_queued_poll_callbacks_();
   }
 
   if (command_queue_.size() >= MAX_COMMAND_QUEUE_SIZE) {
@@ -191,14 +202,16 @@ void TeslaBLE::Vehicle::enqueue_command_(const std::shared_ptr<Command> &cmd) {
     if (cmd->on_complete) {
       cmd->on_complete(OperationResult::failure(CommandError::build_failed("queue full")));
     }
-    return;
+  } else {
+    command_queue_.push(cmd);
+    LOG_DEBUG("Enqueued command: %s (domain: %s, wake_policy: %d)", cmd->name.c_str(), domain_to_string(cmd->domain),
+              static_cast<int>(cmd->wake_policy));
+    if (cmd->on_phase_change) {
+      cmd->on_phase_change(OperationPhase::QUEUED);
+    }
   }
-
-  command_queue_.push(cmd);
-  LOG_DEBUG("Enqueued command: %s (domain: %s, wake_policy: %d)", cmd->name.c_str(), domain_to_string(cmd->domain),
-            static_cast<int>(cmd->wake_policy));
-  if (cmd->on_phase_change) {
-    cmd->on_phase_change(OperationPhase::QUEUED);
+  for (auto &callback : skipped) {
+    callback(OperationResult::skipped(OperationTerminalReason::NONE));
   }
 }
 

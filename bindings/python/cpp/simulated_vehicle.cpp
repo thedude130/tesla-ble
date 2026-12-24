@@ -329,9 +329,13 @@ bool SimulatedVehicle::apply_vcsec_action_(const std::vector<pb_byte_t> &payload
         return false;
       }
       auto apply = [](VCSEC_ClosureMoveType_E move, bool &open) {
-        if (move != VCSEC_ClosureMoveType_E_CLOSURE_MOVE_TYPE_NONE) {
-          open = move != VCSEC_ClosureMoveType_E_CLOSURE_MOVE_TYPE_CLOSE;
+        if (move == VCSEC_ClosureMoveType_E_CLOSURE_MOVE_TYPE_CLOSE) {
+          open = false;
+        } else if (move == VCSEC_ClosureMoveType_E_CLOSURE_MOVE_TYPE_OPEN ||
+                   move == VCSEC_ClosureMoveType_E_CLOSURE_MOVE_TYPE_MOVE) {
+          open = true;
         }
+        // STOP leaves the closure where it is.
       };
       if (closure.frontDriverDoor) {
         set_door_open("driver_front", closure.frontDriverDoor != VCSEC_ClosureMoveType_E_CLOSURE_MOVE_TYPE_CLOSE);

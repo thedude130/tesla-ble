@@ -15,7 +15,9 @@
 
 - A user command skips status polls that have not been sent, so it is not stuck
   behind a batch of vehicle-data reads. The request already on the wire is left
-  to finish, matching vehicle-command's one-in-flight `Send`.
+  to finish, matching vehicle-command's one-in-flight `Send`. Skipped poll
+  callbacks run after the new command is queued, so a callback that enqueues
+  another command lands behind it.
 
 ## 6.7.0
 
