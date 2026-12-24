@@ -544,6 +544,7 @@ class Vehicle {
                                     bool &has_session_error, bool session_updated = false);
   bool is_time_expired_status_(const UniversalMessage_RoutableMessage &msg) const;
   void handle_time_expired_fault_(const UniversalMessage_RoutableMessage &msg);
+  void note_response_activity_();
   void recover_time_expired_(const std::shared_ptr<Command> &command, UniversalMessage_Domain domain);
   void accept_refreshed_clock_(const std::shared_ptr<Command> &command, UniversalMessage_Domain domain);
   std::string vehicle_label_() const;

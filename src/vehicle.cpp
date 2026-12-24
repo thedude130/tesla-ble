@@ -544,9 +544,10 @@ void TeslaBLE::Vehicle::retry_command(const std::shared_ptr<Command> &command) {
   // ShouldRetry is false and the command is not retransmitted. BLE only drops
   // a partial buffer when the gap between chunks exceeds one second; it does
   // not resend the command. One identical resend covers a lost notification.
-  // A second silence ends the command. Bytes of a reply postpone this (see
-  // on_rx_data), so a long Drive State transfer is not cut off. Auth and wake
-  // use the same function but are not in WAITING_FOR_RESPONSE.
+  // A second silence ends the command. Chunks of a reply, or a reply that
+  // matches this request, postpone this, so a long Drive State transfer is
+  // not cut off. Unrelated frames do not. Auth and wake use the same
+  // function but are not in WAITING_FOR_RESPONSE.
   if (command->state == CommandState::WAITING_FOR_RESPONSE && command->response_resent) {
     LOG_ERROR("[%s] %s: no reply after one resend; not retrying", vehicle_label_().c_str(), command->name.c_str());
     mark_command_failed_(command, CommandError::max_retries_exceeded(command->name, command->request_accepted));
@@ -792,15 +793,24 @@ bool Vehicle::is_domain_authenticated_(UniversalMessage_Domain domain) {
   return peer && peer->is_valid();
 }
 
+void TeslaBLE::Vehicle::note_response_activity_() {
+  auto cmd = peek_command_();
+  if (!cmd || cmd->state != CommandState::WAITING_FOR_RESPONSE) {
+    return;
+  }
+  const auto now = std::chrono::steady_clock::now();
+  // A matching reply, or the next chunk of one, postpones the one-second wait.
+  // Unrelated traffic must not do that forever: past COMMAND_TIMEOUT from the
+  // request that is still outstanding, the wait is allowed to expire.
+  if (request_.active && now - request_.sent_at > COMMAND_TIMEOUT) {
+    return;
+  }
+  cmd->last_tx_at = now;
+}
+
 void TeslaBLE::Vehicle::on_rx_data(const std::vector<uint8_t> &data) {
   if (data.empty()) {
     return;
-  }
-  // vehicle-command's BLE rx timeout is the gap between chunks, not time since
-  // the request was queued. A long Drive State reply is still arriving; resending
-  // would replace it. The timer below is last_tx_at, which the response wait uses.
-  if (auto cmd = peek_command_(); cmd && cmd->state == CommandState::WAITING_FOR_RESPONSE) {
-    cmd->last_tx_at = std::chrono::steady_clock::now();
   }
   if (data.size() >= MAX_RX_BUFFER_SIZE) {
     rx_buffer_.assign(data.end() - MAX_RX_BUFFER_SIZE, data.end());
@@ -814,6 +824,13 @@ void TeslaBLE::Vehicle::on_rx_data(const std::vector<uint8_t> &data) {
   recovery_attempted_ = false;
   while (is_message_complete()) {
     process_complete_message();
+  }
+  // vehicle-command's BLE rx timeout is the gap between chunks. A partial frame
+  // is still arriving, so postponing here keeps a long Drive State reply from
+  // being replaced. A complete frame postpones only after it matches the
+  // request (see process_complete_message).
+  if (!rx_buffer_.empty()) {
+    note_response_activity_();
   }
 }
 
@@ -869,6 +886,9 @@ void TeslaBLE::Vehicle::process_complete_message() {
     LOG_DEBUG("Successfully parsed universal message");
     const auto label = vehicle_label_();
     log_routable_message(TESLA_LOG_TAG, &msg, label.c_str());
+    if (response_context_(msg) != nullptr) {
+      note_response_activity_();
+    }
     message_processor_->queue_message(msg);
     rx_buffer_.erase(rx_buffer_.begin(), rx_buffer_.begin() + msg_len);
     recovery_attempted_ = false;
@@ -2381,6 +2401,24 @@ void TeslaBLE::Vehicle::handle_time_expired_fault_(const UniversalMessage_Routab
     LOG_WARNING("[%s] Dropped ERROR_TIME_EXPIRED from %s while %s (%s) is in flight", label.c_str(),
                 domain_to_string(fault_domain), inflight->name.c_str(), domain_to_string(expected));
     return;
+  }
+  // Infotainment faults name the request. vehicle-command drops a reply whose
+  // UUID is not the one in flight; a late fault for an earlier request must
+  // not re-sign the command that is waiting now. VCSEC often omits the UUID,
+  // so that domain keeps the previous attribution.
+  const bool vcsec_fault = fault_domain == UniversalMessage_Domain_DOMAIN_VEHICLE_SECURITY ||
+                           (fault_domain == UniversalMessage_Domain_DOMAIN_BROADCAST &&
+                            expected == UniversalMessage_Domain_DOMAIN_VEHICLE_SECURITY);
+  if (!vcsec_fault) {
+    const bool uuid_matches = request_.active && msg.request_uuid.size == request_.uuid.size() &&
+                              std::equal(request_.uuid.begin(), request_.uuid.end(), msg.request_uuid.bytes);
+    if (!uuid_matches) {
+      LOG_WARNING("[%s] Dropped unmatched ERROR_TIME_EXPIRED: reply request_uuid=%s, in-flight request_uuid=%s",
+                  label.c_str(),
+                  msg.request_uuid.size ? format_hex(msg.request_uuid.bytes, msg.request_uuid.size).c_str() : "none",
+                  request_.active ? format_hex(request_.uuid.data(), request_.uuid.size()).c_str() : "none");
+      return;
+    }
   }
   recover_time_expired_(inflight, expected);
 }

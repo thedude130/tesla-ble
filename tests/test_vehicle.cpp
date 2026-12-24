@@ -3493,9 +3493,8 @@ TEST_F(VehicleTest, UnmatchedTimeExpiredResignsOnceThenFails) {
   const auto original = mock_ble_->get_written_data().back();
   const auto writes_before = mock_ble_->get_written_data().size();
 
-  std::array<pb_byte_t, 16> other_uuid{};
-  other_uuid.fill(0x5A);
-  const auto fault = make_time_expired_fault(UniversalMessage_Domain_DOMAIN_INFOTAINMENT, other_uuid, true);
+  const auto fault =
+      make_time_expired_fault(UniversalMessage_Domain_DOMAIN_INFOTAINMENT, extract_request_uuid(original), false);
   // A second copy of the same fault must not consume the one fresh signature.
   vehicle_->on_rx_data(fault);
   vehicle_->on_rx_data(fault);
@@ -3522,7 +3521,8 @@ TEST_F(VehicleTest, UnmatchedTimeExpiredResignsOnceThenFails) {
   EXPECT_NE(resigned, original) << "The retry must be a new signature, not the expired ciphertext";
   const auto writes_after_resign = mock_ble_->get_written_data().size();
 
-  vehicle_->on_rx_data(fault);
+  vehicle_->on_rx_data(
+      make_time_expired_fault(UniversalMessage_Domain_DOMAIN_INFOTAINMENT, extract_request_uuid(resigned), false));
   vehicle_->loop();
   EXPECT_EQ(completions, 1);
   ASSERT_NE(error, nullptr);
@@ -3536,7 +3536,7 @@ TEST_F(VehicleTest, UnmatchedTimeExpiredResignsOnceThenFails) {
 }
 
 TEST_F(VehicleTest, TimeExpiredWithSessionInfoDoesNotReplayExpiredRequest) {
-  // Field shape: fault plus session info, operation_status left unset, UUID not ours.
+  // Field shape: fault plus session info, operation_status left unset.
   vehicle_->set_connected(true);
   vehicle_->set_sleep_state(TeslaBLE::SleepState::AWAKE);
   std::unique_ptr<CommandError> error;
@@ -3561,8 +3561,9 @@ TEST_F(VehicleTest, TimeExpiredWithSessionInfoDoesNotReplayExpiredRequest) {
   ASSERT_FALSE(framed.empty());
   ASSERT_EQ(parser.parse_universal_message(framed.data() + 2, framed.size() - 2, &fault), TeslaBLE_Status_E_OK);
   fault.signedMessageStatus.operation_status = UniversalMessage_OperationStatus_E_OPERATIONSTATUS_OK;
-  fault.request_uuid.size = 16;
-  std::fill_n(fault.request_uuid.bytes, fault.request_uuid.size, static_cast<pb_byte_t>(0x5A));
+  const auto command_uuid = extract_request_uuid(original);
+  fault.request_uuid.size = command_uuid.size();
+  std::copy(command_uuid.begin(), command_uuid.end(), fault.request_uuid.bytes);
   const auto writes_before = mock_ble_->get_written_data().size();
   vehicle_->on_rx_data(frame_universal_message(fault));
   vehicle_->loop();
@@ -3604,9 +3605,8 @@ TEST_F(VehicleTest, TimeExpiredSessionInfoIsAppliedBeforeResigning) {
   complete_infotainment_handshake(*vehicle_, *mock_ble_);
   const auto original = mock_ble_->get_written_data().back();
 
-  std::array<pb_byte_t, 16> other_uuid{};
-  other_uuid.fill(0x5A);
-  vehicle_->on_rx_data(make_time_expired_fault(UniversalMessage_Domain_DOMAIN_INFOTAINMENT, other_uuid, false));
+  vehicle_->on_rx_data(
+      make_time_expired_fault(UniversalMessage_Domain_DOMAIN_INFOTAINMENT, extract_request_uuid(original), false));
   vehicle_->loop();
   const auto session_request = mock_ble_->get_written_data().back();
   EXPECT_NE(session_request, original);
@@ -3699,6 +3699,122 @@ TEST_F(VehicleTest, TimeExpiredFromOtherDomainDoesNotCancelLock) {
   vehicle_->loop();
   EXPECT_EQ(completions, 1);
   vehicle_->set_connected(false);
+}
+
+TEST_F(VehicleTest, MatchingInfotainmentTimeExpiredResignsAndResends) {
+  vehicle_->set_connected(true);
+  vehicle_->set_sleep_state(TeslaBLE::SleepState::AWAKE);
+  int completions = 0;
+  vehicle_->send_command_result(
+      UniversalMessage_Domain_DOMAIN_INFOTAINMENT, "Charge State Poll",
+      [](Client *client, uint8_t *buff, size_t *len) {
+        return client->build_car_server_get_vehicle_data_message(buff, len,
+                                                                 CarServer_GetVehicleData_getChargeState_tag);
+      },
+      [&](TeslaBLE::OperationResult) { ++completions; });
+  vehicle_->loop();
+  complete_infotainment_handshake(*vehicle_, *mock_ble_);
+
+  const auto original = mock_ble_->get_written_data().back();
+  const auto writes_before = mock_ble_->get_written_data().size();
+  vehicle_->on_rx_data(
+      make_time_expired_fault(UniversalMessage_Domain_DOMAIN_INFOTAINMENT, extract_request_uuid(original), false));
+  vehicle_->loop();
+
+  EXPECT_EQ(completions, 0);
+  ASSERT_GT(mock_ble_->get_written_data().size(), writes_before);
+  Client parser;
+  UniversalMessage_RoutableMessage recovery = UniversalMessage_RoutableMessage_init_default;
+  auto recovery_frame = mock_ble_->get_written_data().back();
+  ASSERT_EQ(parser.parse_universal_message(recovery_frame.data() + 2, recovery_frame.size() - 2, &recovery),
+            TeslaBLE_Status_E_OK);
+  EXPECT_EQ(recovery.which_payload, UniversalMessage_RoutableMessage_session_info_request_tag);
+
+  size_t length = 0;
+  auto uuid = extract_request_uuid(recovery_frame, &length);
+  vehicle_->on_rx_data(make_infotainment_session_info_with_valid_hmac(uuid.data(), length));
+  vehicle_->loop();
+  vehicle_->loop();
+  ASSERT_FALSE(vehicle_->get_command_queue_for_testing().empty());
+  EXPECT_EQ(vehicle_->get_command_queue_for_testing().front()->state, CommandState::WAITING_FOR_RESPONSE);
+  EXPECT_NE(mock_ble_->get_written_data().back(), original);
+  EXPECT_EQ(completions, 0);
+}
+
+TEST_F(VehicleTest, MismatchedInfotainmentTimeExpiredDoesNotResign) {
+  vehicle_->set_connected(true);
+  vehicle_->set_sleep_state(TeslaBLE::SleepState::AWAKE);
+  int completions = 0;
+  vehicle_->send_command_result(
+      UniversalMessage_Domain_DOMAIN_INFOTAINMENT, "Charge State Poll",
+      [](Client *client, uint8_t *buff, size_t *len) {
+        return client->build_car_server_get_vehicle_data_message(buff, len,
+                                                                 CarServer_GetVehicleData_getChargeState_tag);
+      },
+      [&](TeslaBLE::OperationResult) { ++completions; });
+  vehicle_->loop();
+  complete_infotainment_handshake(*vehicle_, *mock_ble_);
+
+  auto command = vehicle_->get_command_queue_for_testing().front();
+  ASSERT_EQ(command->state, CommandState::WAITING_FOR_RESPONSE);
+  const auto writes_before = mock_ble_->get_written_data().size();
+  std::array<pb_byte_t, 16> stale_uuid{};
+  stale_uuid.fill(0x5A);
+  vehicle_->on_rx_data(make_time_expired_fault(UniversalMessage_Domain_DOMAIN_INFOTAINMENT, stale_uuid, false));
+  vehicle_->loop();
+
+  EXPECT_EQ(completions, 0);
+  ASSERT_FALSE(vehicle_->get_command_queue_for_testing().empty());
+  EXPECT_EQ(command->state, CommandState::WAITING_FOR_RESPONSE);
+  EXPECT_FALSE(command->time_expired_recovery);
+  EXPECT_EQ(mock_ble_->get_written_data().size(), writes_before);
+}
+
+TEST_F(VehicleTest, UnrelatedFramesDoNotPostponeResponseTimeout) {
+  vehicle_->set_connected(true);
+  vehicle_->set_sleep_state(TeslaBLE::SleepState::AWAKE);
+  int completions = 0;
+  vehicle_->send_command_result(
+      UniversalMessage_Domain_DOMAIN_INFOTAINMENT, "Drive State Poll",
+      [](Client *client, uint8_t *buff, size_t *len) {
+        return client->build_car_server_get_vehicle_data_message(buff, len, CarServer_GetVehicleData_getDriveState_tag);
+      },
+      [&](TeslaBLE::OperationResult) { ++completions; });
+  vehicle_->loop();
+  complete_infotainment_handshake(*vehicle_, *mock_ble_);
+
+  auto command = vehicle_->get_command_queue_for_testing().front();
+  ASSERT_EQ(command->state, CommandState::WAITING_FOR_RESPONSE);
+  const auto original = mock_ble_->get_written_data().back();
+
+  std::array<pb_byte_t, 16> stale_uuid{};
+  stale_uuid.fill(0x5A);
+  const auto unrelated = make_plain_infotainment_response(stale_uuid.data(), stale_uuid.size());
+  ASSERT_FALSE(unrelated.empty());
+
+  // Complete frames that do not answer this request must not refresh the wait.
+  command->last_tx_at = std::chrono::steady_clock::now() - std::chrono::seconds(2);
+  for (int i = 0; i < 4; ++i) {
+    vehicle_->on_rx_data(unrelated);
+  }
+  vehicle_->loop();
+  EXPECT_EQ(completions, 0);
+  ASSERT_FALSE(vehicle_->get_command_queue_for_testing().empty());
+  EXPECT_EQ(command->retry_count, 1);
+  EXPECT_NE(command->state, CommandState::WAITING_FOR_RESPONSE);
+
+  command->next_retry_time = std::chrono::steady_clock::now() - std::chrono::milliseconds(1);
+  vehicle_->loop();
+  ASSERT_EQ(command->state, CommandState::WAITING_FOR_RESPONSE);
+  EXPECT_EQ(mock_ble_->get_written_data().back(), original);
+
+  command->last_tx_at = std::chrono::steady_clock::now() - std::chrono::seconds(2);
+  for (int i = 0; i < 4; ++i) {
+    vehicle_->on_rx_data(unrelated);
+  }
+  vehicle_->loop();
+  EXPECT_EQ(completions, 1);
+  EXPECT_TRUE(vehicle_->get_command_queue_for_testing().empty());
 }
 
 TEST_F(VehicleTest, UnattributedNonMtuFaultLeavesInFlightCommandAlone) {
