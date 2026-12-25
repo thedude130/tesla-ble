@@ -1044,7 +1044,7 @@ void TeslaBLE::Vehicle::handle_message_(UniversalMessage_RoutableMessage msg) {
       msg.sub_sigData.signature_data.which_sig_type == Signatures_SignatureData_AES_GCM_Response_data_tag;
   const bool has_bytes = msg.which_payload == UniversalMessage_RoutableMessage_protobuf_message_as_bytes_tag;
   if (is_time_expired_status_(msg) && msg.which_payload != UniversalMessage_RoutableMessage_session_info_tag &&
-      !(encrypted_response && !has_bytes)) {
+      (!encrypted_response || has_bytes)) {
     handle_time_expired_fault_(msg);
     return;
   }
